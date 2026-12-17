@@ -13,6 +13,7 @@ import datetime
 import urllib.request
 import urllib.error
 from .prompt_templates import FLOOD_SYSTEM_PROMPT, create_user_prompt
+from .safety_guidance import build_evacuation_guidance
 
 def _load_env():
     env_file = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".env")
@@ -37,6 +38,14 @@ class FloodLLMEngine:
             api_key = os.environ.get("GROQ_API_KEY")
         self.api_key = api_key
         self.provider = provider
+
+    @staticmethod
+    def _is_evacuation_advice_question(question: str) -> bool:
+        query = question.lower().strip()
+        return any(term in query for term in [
+            "evacuat", "shelter", "route", "should i leave", "should we leave",
+            "leave now", "where should i go", "where do i go",
+        ])
 
     def generate_grounded_report(
         self,
@@ -156,13 +165,18 @@ class FloodLLMEngine:
                         inc_rep["confidence_note"] = "No calibrated confidence score is available."
                         self._overwrite_vision_metrics(inc_rep, damage_metrics)
                         if user_question:
-                            existing_answer = str(parsed.get("follow_up_answer") or "").strip()
-                            if not existing_answer or "do not answer this question" in existing_answer.lower():
+                            if self._is_evacuation_advice_question(user_question):
                                 parsed["follow_up_answer"] = self._generate_grounded_answer(
                                     user_question, damage_metrics, retrieved_protocols
                                 )
                             else:
-                                parsed["follow_up_answer"] = existing_answer
+                                existing_answer = str(parsed.get("follow_up_answer") or "").strip()
+                                if not existing_answer or "do not answer this question" in existing_answer.lower():
+                                    parsed["follow_up_answer"] = self._generate_grounded_answer(
+                                        user_question, damage_metrics, retrieved_protocols
+                                    )
+                                else:
+                                    parsed["follow_up_answer"] = existing_answer
                         markdown = self._render_markdown(inc_rep)
                         if user_question:
                             markdown += (
@@ -236,14 +250,6 @@ class FloodLLMEngine:
             "severity_classification": {
                 "severity_score": summary.get("damage_severity_score", 0.0),
                 "severity_tier": severity_label,
-                "triage_summary": (
-                    f"The vision model assigned the uncalibrated image-class proxy "
-                    f"{severity_label}; predicted flood-class pixels cover "
-                    f"{summary.get('flood_coverage_pct', 0.0)}% of the image "
-                    f"({summary.get('total_flood_area_px', 0)} pixels). "
-                    f"Identified {buildings.get('flooded_building_count', 0)} flooded buildings "
-                    f"and {roads.get('flooded_road_coverage_pct', 0.0)}% road network inundation."
-                ),
             },
             "damage_assessment": {
                 "total_flood_area_m2": None,
@@ -257,16 +263,20 @@ class FloodLLMEngine:
             },
             "prioritized_actions": prioritized_actions,
             "logistics_and_lifelines": {
-                "drinking_water_sanitation": "Assess local potable water access in flooded zones.",
-                "power_grid_safety": "Isolate flooded electrical distribution nodes.",
+                "drinking_water_sanitation": (
+                    "Check local official advisories for drinking-water safety."
+                ),
+                "power_grid_safety": (
+                    "Stay away from downed lines and electrical equipment in floodwater; "
+                    "report hazards to local emergency services or the utility."
+                ),
                 "traffic_and_access_routes": (
-                    f"{roads.get('flooded_road_coverage_pct', 0.0)}% of roads are submerged; reroute transit via high ground."
-                    if roads.get("flooded_road_coverage_pct", 0.0) > 0
-                    else "Road routes remain largely clear of surface water."
+                    "This image cannot confirm whether a road is open or safe. Check "
+                    "official route updates and never enter floodwater."
                 ),
             },
             "confidence_score": 0.0,
-            "confidence_note": "Derived from semantic segmentation pixel classification.",
+            "confidence_note": "No calibrated confidence score is available.",
             "retrieved_citations": citations,
             "retrieved_evidence": [
                 {
@@ -278,6 +288,7 @@ class FloodLLMEngine:
                 for protocol in retrieved_protocols if protocol.get("citation_tag")
             ],
         }
+        self._overwrite_vision_metrics(incident_report, damage_metrics)
         result = {"incident_report": incident_report}
         result["markdown_rendered"] = self._render_markdown(incident_report)
         if user_question:
@@ -306,7 +317,6 @@ class FloodLLMEngine:
         buildings = damage_metrics.get("buildings", {})
         roads = damage_metrics.get("roads", {})
         water = damage_metrics.get("water", {})
-        pool = damage_metrics.get("pool", {})
         vehicles = damage_metrics.get("vehicles", {})
         class_dist = damage_metrics.get("class_distribution_pct", {})
 
@@ -329,7 +339,6 @@ class FloodLLMEngine:
         veh_pct = vehicles.get("vehicle_area_pct", 0.0)
         tree_pct = class_dist.get("tree", 0.0)
         water_body_pct = water.get("water_body_coverage_pct", 0.0)
-        pool_pct = pool.get("pool_area_pct", 0.0)
 
         # Detect intents from user question
         is_publish = any(w in q for w in ["publish", "community", "feed", "where is it published", "where is the report", "where does"])
@@ -351,9 +360,23 @@ class FloodLLMEngine:
         is_health = any(w in q for w in ["potable", "drinking", "sanitat", "disease", "health", "contaminat", "hygiene", "sewage", "purif", "clean water", "illness", "infection"])
         is_electrical = any(w in q for w in ["power", "electric", "grid", "wire", "shock", "transform", "utility", "energy", "generator", "electrocute", "electrocution"])
         is_evacuation = any(w in q for w in ["evacuat", "shelter", "camp", "displace", "occupant", "resident", "relocat", "flee", "stay", "people affected", "victim", "population"])
+        is_evacuation_advice = FloodLLMEngine._is_evacuation_advice_question(question)
         is_limitations = any(w in q for w in ["depth", "feet", "meter", "deep", "casualt", "injur", "death", "fatalit", "people", "inside", "trapped"])
 
         sections: list[tuple[str, str]] = []
+
+        if is_evacuation_advice:
+            guidance = build_evacuation_guidance()
+            steps = "\n".join(
+                f"{index}. **{step['title']}:** {step['details']}"
+                for index, step in enumerate(guidance["steps"], start=1)
+            )
+            return (
+                f"**Evacuation safety:** {guidance['notice']}\n\n"
+                f"{steps}\n\n"
+                f"**If you cannot safely leave:** {guidance['unable_to_leave']}\n\n"
+                f"**{guidance['never']}"
+            )
 
         # 0. Publish / Community
         if is_publish:
@@ -368,69 +391,62 @@ class FloodLLMEngine:
         if is_buildings:
             if is_safe_focus and nfb_cnt > 0:
                 bldg_text = (
-                    f"There are {nfb_cnt} intact / non-flooded structures observed on higher elevation ground outside "
-                    f"the active flood boundary (out of {total_bldg} total detected buildings). "
-                    f"{fb_cnt} structures ({bldg_dmg_pct}%) exhibit direct contact with surface water."
+                    f"The model labels {nfb_cnt} building components as non-flooded and "
+                    f"{fb_cnt} as potentially flood-affected (out of {total_bldg} detected components). "
+                    "These are image classes, not verified building conditions or evidence of higher ground."
                 )
             elif fb_cnt == 0:
                 bldg_text = (
-                    f"In this image, 0 out of {total_bldg} building structures are classified as flooded. "
-                    f"All {nfb_cnt} detected building components appear intact and situated outside "
-                    f"the visible water boundary."
+                    f"The model did not flag any of the {total_bldg} detected building components as "
+                    "flood-affected. This does not confirm that buildings are safe, dry, or structurally sound."
                 )
             else:
-                bldg_boxes = buildings.get("detected_structures", [])
-                flooded_ids = [b["id"] for b in bldg_boxes if b.get("flooded")]
-                id_snippet = f" (Identified structures: {', '.join(flooded_ids[:4])}{' and others' if len(flooded_ids) > 4 else ''})" if flooded_ids else ""
                 bldg_text = (
-                    f"Based on the semantic segmentation analysis of this image, {fb_cnt} out of {total_bldg} "
-                    f"detected buildings ({bldg_dmg_pct}%) are directly affected by floodwaters{id_snippet}. "
-                    f"There are {nfb_cnt} non-flooded structures observed on higher elevation ground. "
-                    "Note that this count reflects surface-level water inundation visible in the aerial capture; "
-                    "physical structural integrity requires on-site structural engineering verification."
+                    f"The model flagged {fb_cnt} of {total_bldg} building components as potentially "
+                    f"flood-affected ({bldg_dmg_pct}%). This is an image estimate, not a confirmed "
+                    "building count or structural inspection."
                 )
             sections.append(("Structural Assessment", bldg_text))
 
-        # 2. Roads / Passability
+        # 2. Road-class estimates, not route passability
         if is_roads:
             if fr_pct > 0:
                 passability_note = (
-                    f"Road corridors in this sector exhibit severe disruption, with {fr_pct}% of the image's "
-                    f"total road network inundated by floodwaters. Only {nfr_pct}% remains unflooded."
+                    f"The model marked {fr_pct}% of road pixels as potentially flood-affected "
+                    f"and {nfr_pct}% as not marked. These are image classes, not a live road-status check."
                 )
             else:
                 passability_note = (
-                    f"The road network in this capture shows 0.0% direct surface submersion. "
-                    f"Total road coverage is {nfr_pct}%, appearing dry and passable."
+                    f"The model did not mark road pixels as flood-affected in this image "
+                    f"({nfr_pct}% were not marked). This does not prove that roads are dry or passable."
                 )
             cite_str = ""
             for p in retrieved_protocols:
                 if any(k in (p.get("section", "") + p.get("content", "")).lower() for k in ["road", "traffic", "access", "route"]):
-                    cite_str = f" According to protocol [{p.get('citation_tag', 'REF')}]: {p.get('snippet', '')[:120]}..."
+                    cite_str = f" Retrieved reference [{p.get('citation_tag', 'REF')}]: {p.get('snippet', '')[:120]}..."
                     break
             road_text = (
-                f"{passability_note}{cite_str} "
-                "Emergency vehicular transit through flooded corridors should be suspended until physical depth is cleared."
+                f"{passability_note}{cite_str} Check current road conditions with local authorities "
+                "before traveling, and never enter floodwater."
             )
             sections.append(("Road & Route Passability", road_text))
 
         # 3. Severity
         if is_severity:
             sev_text = (
-                f"The incident triage severity for this scene is classified as **{sev_tier}** "
-                f"with a composite damage score of {sev_score}/100. This score is derived from weighted class "
-                f"inundation, primarily driven by {fb_cnt} flooded buildings and {flood_pct}% overall water coverage."
+                f"The image model assigned the label **{sev_tier}** and an uncalibrated score of "
+                f"{sev_score}/100. This is not an official incident rating and cannot determine "
+                "whether evacuation or another response action is needed."
             )
             sections.append(("Severity Classification", sev_text))
 
         # 4. Water / Flood Extent
         if is_water and not (is_buildings and is_roads and not any(w in q for w in ["water", "pixel", "pool", "extent", "coverage"])):
             water_text = (
-                f"The vision segmentation model predicts {flood_px} flood-class pixels "
-                f"({flood_pct}% of the analyzed image). This encompasses standing water bodies "
-                f"({water_body_pct}%), flooded roadways ({fr_pct}%), "
-                f"and inundated building parcels ({buildings.get('flooded_building_area_pct', 0.0)}%). "
-                "Unflooded high ground constitutes the remaining portion of the scene."
+                f"The model marked {flood_px} flood-related pixels ({flood_pct}% of the image). "
+                f"It separately marked water bodies ({water_body_pct}%), road pixels "
+                f"({fr_pct}%), and building areas ({buildings.get('flooded_building_area_pct', 0.0)}%). "
+                "These are image estimates; the remaining pixels are not proof of dry or safe ground."
             )
             sections.append(("Inundation & Water Extent", water_text))
 
@@ -457,13 +473,6 @@ class FloodLLMEngine:
 
         # 7. Actions / Preventive Measures / Protocols
         if is_actions:
-            measures = [
-                f"**Perimeter Containment & Evacuation:** Establish an emergency cordon around the {flood_pct}% inundated zone. Verify evacuation status of all occupants from the {fb_cnt} flooded structures to designated relief centers on elevated ground.",
-                f"**Transit & Access Control:** Barricade flooded roadways ({fr_pct}% of corridors inundated) to prevent vehicle drowning hazards. Route emergency supply convoys strictly through dry road corridors ({nfr_pct}% passable).",
-                f"**Utility & Power Grid Isolation:** Remotely de-energize electrical distribution nodes and transformer boxes within the flood perimeter to eliminate electrocution risks.",
-                f"**Potable Water & Health Protection:** Inundated water pipelines must be treated as biohazard-compromised. Issue immediate boil-water notices and distribute halogen water purification tablets.",
-                f"**Structural Re-entry Prohibition:** Disallow civilian re-entry into affected buildings until certified structural engineers verify load-bearing foundations."
-            ]
             actions_summary = []
             for i, p in enumerate(retrieved_protocols[:3], start=1):
                 tag = p.get("citation_tag", f"P{i}")
@@ -472,46 +481,48 @@ class FloodLLMEngine:
                 actions_summary.append(f"• **[{tag}] {sec}:** {snippet}...")
 
             act_text = (
-                f"For a scene with **{sev_tier}** severity and **{flood_pct}%** flood coverage, the following prioritized preventive and operational measures must be enacted:\n\n"
-                + "\n\n".join(f"{idx}. {m}" for idx, m in enumerate(measures, 1))
+                "An image estimate alone cannot establish what response actions are needed. "
+                "Follow local emergency services and incident command."
             )
             if actions_summary:
-                act_text += "\n\n**Authoritative Protocol Directives:**\n" + "\n".join(actions_summary)
+                act_text += (
+                    "\n\n**Retrieved references to review (verify source and date):**\n"
+                    + "\n".join(actions_summary)
+                )
+            else:
+                act_text += "\n\nNo source-backed response steps were retrieved."
             sections.append(("Preventive & Operational Measures", act_text))
 
         # 8. Health & Drinking Water
         if is_health and not is_actions:
             health_text = (
-                f"Inundated municipal water pipelines and standing water bodies ({water_body_pct}% coverage) in this {sev_tier} zone "
-                "are presumed contaminated with sewage, coliforms, and biological runoff. "
-                "Enact an immediate boil-water mandate, distribute chlorine purification tablets, and instruct personnel to wear waterproof PPE "
-                "to prevent waterborne infections and leptospirosis."
+                "This image cannot test drinking-water quality or confirm contamination. "
+                "Check current advisories from local water utilities or emergency services."
             )
             sections.append(("Public Health & Sanitation", health_text))
 
         # 9. Electrical Grid Safety
         if is_electrical and not is_actions:
             elec_text = (
-                f"Mandatory utility protocol: Immediately de-energize all power distribution transformers and household meter connections "
-                f"intersecting the {flood_pct}% flood contour. Responders must verify zero-voltage state before deploying rescue craft into flooded parcels."
+                "This image cannot identify live wires or verify electrical conditions. "
+                "Stay away from downed lines and electrical equipment in floodwater, and "
+                "report hazards to local emergency services or the utility. Do not touch them."
             )
             sections.append(("Electrical Power Safety", elec_text))
 
         # 10. Evacuation & Shelter
         if is_evacuation and not is_actions:
             evac_text = (
-                f"Evacuation priority: Visual analysis confirms {fb_cnt} building structures are directly inundated by floodwaters. "
-                f"Immediate evacuation of all occupants to designated high-ground relief centers is prioritized. "
-                f"Non-flooded structures ({nfb_cnt} intact buildings) and safe road segments ({nfr_pct}%) should be used as temporary staging axes."
+                "Aerial segmentation cannot determine whether anyone is present, whether a building is safe, "
+                "or which route is open. Follow current local evacuation and shelter instructions."
             )
             sections.append(("Evacuation & Shelter", evac_text))
 
         # 11. Sensor Depth / Casualty Limitations
         if is_limitations:
             lim_text = (
-                f"Physical water depth and human casualties cannot be directly measured from single 2D aerial segmentation. "
-                f"While relative monocular depth indicates topography gradients across the {flood_pct}% water extent, "
-                "exact column depth (in meters or feet) and casualty confirmation require deployed ground gauges or sonar reconnaissance."
+                "A single aerial image cannot measure floodwater depth, confirm casualties, or show who is inside a building. "
+                "The relative-depth visualization is not a calibrated measurement."
             )
             sections.append(("Sensor Constraints", lim_text))
 
@@ -541,11 +552,12 @@ class FloodLLMEngine:
 
         # Fallback / General / Summary / Overview questions
         return (
-            f"Assessment summary for this scene: Floodwaters encompass {flood_pct}% of the area "
-            f"resulting in a **{sev_tier}** severity tier (score {sev_score}/100). "
-            f"Visual analysis identifies {fb_cnt} flooded buildings (out of {total_bldg} total), "
-            f"{fr_pct}% road inundation, and {veh_cnt} mobile assets. "
-            f"Non-flooded structures ({nfb_cnt}) remain elevated outside the active flood boundary."
+            f"The model marked {flood_pct}% of image pixels ({flood_px} pixels) as flood-related. "
+            f"Its uncalibrated label is **{sev_tier}** (score {sev_score}/100). It flagged "
+            f"{fb_cnt} of {total_bldg} building components and {fr_pct}% of road pixels as "
+            f"potentially affected, and identified {veh_cnt} vehicle-like components. "
+            "These are image estimates, not verified conditions; they do not establish water depth, "
+            "building safety, road passability, or whether evacuation is needed."
         )
 
     @staticmethod
@@ -558,61 +570,94 @@ class FloodLLMEngine:
         severity = report.setdefault("severity_classification", {})
         severity["severity_score"] = summary.get("damage_severity_score", 0.0)
         severity["severity_tier"] = summary.get("severity_label", "UNASSESSED")
+        flood_pixels = summary.get("total_flood_area_px", 0)
+        flood_pct = summary.get("flood_coverage_pct", 0.0)
+        building_count = buildings.get("flooded_building_count", 0)
+        road_pct = roads.get("flooded_road_coverage_pct", 0.0)
+        severity["triage_summary"] = (
+            f"The model marked {flood_pct}% of the image ({flood_pixels:,} pixels) "
+            f"as flood-related. It flagged {building_count} building areas "
+            f"and {road_pct}% of visible road pixels as potentially affected. "
+            "These are estimates from one image, not confirmed field conditions. "
+            "The image cannot show water depth, real-world flooded area, or a safe route."
+        )
         assessment = report.setdefault("damage_assessment", {})
         assessment.update({
             "total_flood_area_m2": None,
-            "total_flood_area_px": summary.get("total_flood_area_px", 0),
-            "flood_coverage_pct": summary.get("flood_coverage_pct", 0.0),
-            "flooded_buildings_count": buildings.get("flooded_building_count", 0),
+            "total_flood_area_px": flood_pixels,
+            "flood_coverage_pct": flood_pct,
+            "flooded_buildings_count": building_count,
             "non_flooded_buildings_count": buildings.get("non_flooded_building_count", 0),
-            "flooded_road_pct": roads.get("flooded_road_coverage_pct", 0.0),
+            "flooded_road_pct": road_pct,
             "submerged_vehicles_count": vehicles.get("vehicle_count", 0),
         })
+        report["evacuation_guidance"] = build_evacuation_guidance()
+        logistics = report.setdefault("logistics_and_lifelines", {})
+        logistics["traffic_and_access_routes"] = (
+            "This image cannot confirm whether a road is open or safe. Check official "
+            "route updates and never enter floodwater."
+        )
 
     def _render_markdown(self, report: dict) -> str:
-        """Render the estimate and its retrieved-source citations as Markdown."""
+        """Render a plain-language estimate and its retrieved-source citations."""
         rep_id = report.get("report_id", "FS-SITREP-LIVE")
         timestamp = report.get("timestamp", datetime.datetime.now().isoformat())
         
         sev = report.get("severity_classification", {})
-        tier = sev.get("severity_tier", "MODERATE")
+        tier = sev.get("severity_tier", "UNASSESSED")
         score = sev.get("severity_score", 0.0)
-        triage = sev.get("triage_summary", "Incident evaluation underway.")
+        summary = sev.get("triage_summary", "Image assessment is not available.")
         
         da = report.get("damage_assessment", {})
         flood_area_px = da.get("total_flood_area_px", 0)
         flood_pct = da.get("flood_coverage_pct", 0.0)
         fb_cnt = da.get("flooded_buildings_count", 0)
-        nfb_cnt = da.get("non_flooded_buildings_count", 0)
         fr_pct = da.get("flooded_road_pct", 0.0)
         veh_cnt = da.get("submerged_vehicles_count", 0)
         terrain = da.get("vegetation_and_terrain_impact", "Natural terrain impact assessed.")
+        evacuation = report.get("evacuation_guidance") or build_evacuation_guidance()
+        evacuation_steps = "\n".join(
+            f"{index}. **{step['title']}.** {step['details']}"
+            for index, step in enumerate(evacuation["steps"], start=1)
+        )
         
-        md = f"""# FLOODSENSE IMAGE-ASSESSMENT REPORT
-**Report Reference:** `{rep_id}`  
-**Issue Timestamp:** `{timestamp}`  
-**Severity Tier:** **{tier}** (Index Score: **{score}/100**)  
-**Calibrated Confidence:** Not available
+        md = f"""# FloodSense image review
+**Report ID:** `{rep_id}` | **Generated:** `{timestamp}`
+**Model label:** **{tier}**, score {score}/100 (uncalibrated image-based estimate; not an official severity rating)
 
 ---
 
-## 1. Executive Summary & Incident Triage
-{triage}
+## In plain language
+> {summary}
 
 ---
 
-## 2. Image-Mask Estimates (Not Ground-Truth Verified)
-- **Flood-class pixels:** **{flood_area_px:,} pixels** ({flood_pct}% of the analyzed image; not georeferenced area)
-- **Building-Flooded components:** **{fb_cnt}** (Building-Safe components: {nfb_cnt}); not verified object counts
-- **Road-Flooded class pixels:** **{fr_pct}%** of predicted Road pixels
-- **Vehicle/Vessel-class components:** **{veh_cnt}**; not verified vehicle detections
-- **Terrain & Environment:** {terrain}
+## What the model estimated
+These are computer predictions from one image, not field-verified counts.
+- **Pixels marked as flood-related:** **{flood_area_px:,}** ({flood_pct}% of image pixels; not a real-world area measurement)
+- **Building areas flagged:** **{fb_cnt}** components; not a confirmed count of flooded buildings
+- **Road pixels flagged:** **{fr_pct}%** of the model's road pixels; this does not show whether a route is passable
+- **Vehicle-like areas flagged:** **{veh_cnt}**; not confirmed vehicle detections
+- **Other scene notes:** {terrain}
+- **Water depth / measured area:** Not available from this image.
 
 ---
 
-## 3. Prioritized Actionable Response Protocols
+## If you may need to evacuate
+**Important:** {evacuation['notice']}
+
+{evacuation_steps}
+
+**If you cannot safely leave:** {evacuation['unable_to_leave']}
+
+> **{evacuation['never']}**
+
+---
+
 """
         actions = report.get("prioritized_actions", [])
+        if actions:
+            md += "\n## Source-based response references\n"
         for a in actions:
             p_level = a.get("priority_level", "P2-URGENT")
             title = a.get("action_title", "Emergency Response Action")
@@ -620,32 +665,41 @@ class FloodLLMEngine:
             resources = a.get("resource_deployment", "Standard rescue deployment.")
             cite = a.get("citation", "")
             
-            md += f"""### [{p_level}] {title}
-- **Action Details:** {details}
-- **Required Resources:** `{resources}`
-- **Protocol Authority:** `{cite}`
+            md += f"""### {title}
+- **Priority label:** {p_level}
+- **What the source says:** {details}
+- **Resources mentioned:** `{resources}`
+- **Source citation:** `{cite}`
 
 """
 
         logistics = report.get("logistics_and_lifelines", {})
-        water_san = logistics.get("drinking_water_sanitation", "No source-backed instruction available.")
-        power = logistics.get("power_grid_safety", "No source-backed instruction available.")
-        traffic = logistics.get("traffic_and_access_routes", "No source-backed instruction available.")
+        water_san = logistics.get(
+            "drinking_water_sanitation",
+            "Check local official advisories for drinking-water safety.",
+        )
+        power = logistics.get(
+            "power_grid_safety",
+            "Stay away from downed lines and electrical equipment in floodwater.",
+        )
+        traffic = logistics.get(
+            "traffic_and_access_routes",
+            "This image cannot confirm whether a road is open or safe. Check official route updates.",
+        )
         
-        md += f"""---
+        md += f"""## Other safety reminders
+- **Drinking water:** {water_san}
+- **Electrical hazards:** {power}
+- **Roads:** {traffic}
 
-## 4. Critical Lifelines & Logistics
-- **Drinking Water & Sanitation:** {water_san}
-- **Electrical Power Safety:** {power}
-- **Emergency Traffic Routing:** {traffic}
-
----
-
-## 5. Traceable Regulatory Citations & Verification
+## Sources shown to the report generator
 """
         citations = report.get("retrieved_citations", [])
-        for cite in citations:
-            md += f"- `{cite}`\n"
+        if citations:
+            for cite in citations:
+                md += f"- `{cite}`\n"
+        else:
+            md += "No source passages were retrieved for this report.\n"
 
         return md
 

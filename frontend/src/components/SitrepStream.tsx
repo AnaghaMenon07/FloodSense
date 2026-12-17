@@ -1,11 +1,97 @@
 'use client';
 
 import React from 'react';
-import { Download, FileText } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowRight,
+  BellRing,
+  Download,
+  FileText,
+  MapPin,
+  PhoneCall,
+  ShieldAlert,
+} from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { CitationClause } from '../lib/types';
 import { normalizeBrokenSpacing } from '../lib/normalize-broken-spacing';
+
+function EvacuationFlow() {
+  const steps = [
+    {
+      title: 'Check official alerts',
+      description: 'Follow local emergency instructions. This image report cannot decide whether you should leave.',
+      icon: BellRing,
+    },
+    {
+      title: 'Use an official route',
+      description: 'Use only a route and shelter designated by local authorities.',
+      icon: MapPin,
+    },
+    {
+      title: 'If blocked, do not enter',
+      description: 'Never enter floodwater. Contact local emergency services for instructions.',
+      icon: ShieldAlert,
+    },
+  ];
+
+  return (
+    <section
+      aria-labelledby="evacuation-flow-title"
+      className="rounded-xl border border-amber-200 bg-amber-50/70 p-4"
+    >
+      <div className="mb-1 flex items-center gap-2 text-sm font-bold text-amber-950">
+        <ShieldAlert aria-hidden="true" className="h-4 w-4 text-amber-700" />
+        <h2 id="evacuation-flow-title">Evacuation safety flow</h2>
+      </div>
+      <p className="mb-4 text-xs leading-5 text-amber-900">
+        This report is not an evacuation order and cannot identify safe roads. Follow current
+        instructions from local emergency services.
+      </p>
+
+      <div
+        aria-label="Check official alerts, follow an official route if instructed, and contact emergency services if blocked"
+        className="grid grid-cols-1 items-stretch gap-2 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto_minmax(0,1fr)]"
+      >
+        {steps.map((step, index) => {
+          const Icon = step.icon;
+          return (
+            <React.Fragment key={step.title}>
+              <div className="rounded-lg border border-white bg-white p-3 shadow-sm">
+                <div className="mb-2 flex items-center gap-2 text-xs font-bold text-slate-900">
+                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-cyan-100 text-cyan-900">
+                    {index + 1}
+                  </span>
+                  <Icon aria-hidden="true" className="h-4 w-4 text-cyan-800" />
+                  <span>{step.title}</span>
+                </div>
+                <p className="text-xs leading-5 text-slate-700">{step.description}</p>
+              </div>
+              {index < steps.length - 1 && (
+                <>
+                  <ArrowRight aria-hidden="true" className="hidden h-4 w-4 self-center text-cyan-700 md:block" />
+                  <ArrowDown aria-hidden="true" className="mx-auto h-4 w-4 text-cyan-700 md:hidden" />
+                </>
+              )}
+            </React.Fragment>
+          );
+        })}
+      </div>
+
+      <div className="mt-3 grid gap-2 md:grid-cols-2">
+        <div className="rounded-lg border border-amber-200 bg-amber-100/70 p-3 text-xs leading-5 text-amber-950">
+          <strong>If you cannot leave safely:</strong> Move to a higher safe place away from
+          floodwater and electrical hazards. Contact local emergency services and share your
+          location.
+        </div>
+        <div className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs font-semibold leading-5 text-rose-900">
+          <PhoneCall aria-hidden="true" className="h-4 w-4 shrink-0" />
+          Never walk, swim, or drive through floodwater.
+        </div>
+      </div>
+    </section>
+  );
+}
 
 interface MarkdownNode {
   type: string;
@@ -63,7 +149,7 @@ export const SitrepStream: React.FC<SitrepStreamProps> = ({
       <div className="flex items-center justify-between pb-3 border-b border-slate-200">
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-mono text-xs uppercase tracking-wider text-slate-900 font-semibold">
-            Field SITREP Analyst
+            FloodSense report
           </span>
         </div>
 
@@ -136,6 +222,8 @@ export const SitrepStream: React.FC<SitrepStreamProps> = ({
           {normalizeBrokenSpacing(content)}
         </ReactMarkdown>
       </div>
+
+      <EvacuationFlow />
 
       {/* Advisory Footnotes */}
       {proactiveNotes.length > 0 && (

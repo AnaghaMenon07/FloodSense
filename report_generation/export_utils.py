@@ -23,6 +23,8 @@ from reportlab.platypus import (
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.units import inch
 
+from .safety_guidance import build_evacuation_guidance
+
 # ──────────────────────────────────────────────────────────────────────────────
 # 1. WORD (.DOCX) GENERATOR
 # ──────────────────────────────────────────────────────────────────────────────
@@ -54,14 +56,14 @@ def generate_docx_report(report_data: dict, output_path: str) -> str:
     
     # Header Banner
     title_p = doc.add_paragraph()
-    title_run = title_p.add_run("FLOODSENSE IMAGE-ASSESSMENT REPORT")
+    title_run = title_p.add_run("FLOODSENSE IMAGE REVIEW")
     title_run.font.name = 'Times New Roman'
     title_run.font.size = Pt(20)
     title_run.font.bold = True
     title_run.font.color.rgb = RGBColor(0x1E, 0x3A, 0x8A)  # Deep Navy
     
     subtitle_p = doc.add_paragraph()
-    sub_run = subtitle_p.add_run("AUTOMATED MULTIMODAL DISASTER DISPATCH & INCIDENT TRIAGE (SITREP)")
+    sub_run = subtitle_p.add_run("Plain-language computer estimates — not a field report")
     sub_run.font.size = Pt(10)
     sub_run.font.bold = True
     sub_run.font.color.rgb = RGBColor(0x64, 0x74, 0x8B)
@@ -79,7 +81,7 @@ def generate_docx_report(report_data: dict, output_path: str) -> str:
     cells = meta_table.rows[0].cells
     cells[0].text = "REPORT REFERENCE"
     cells[1].text = "TIMESTAMP (UTC)"
-    cells[2].text = "SEVERITY TIER"
+    cells[2].text = "MODEL LABEL (UNCALIBRATED)"
     
     cells_val = meta_table.rows[1].cells
     cells_val[0].text = str(rep.get("report_id", "FS-SITREP-2026"))
@@ -109,24 +111,23 @@ def generate_docx_report(report_data: dict, output_path: str) -> str:
     doc.add_paragraph().paragraph_format.space_after = Pt(12)
     
     # Section 1: Executive Summary
-    h1 = doc.add_heading("1. Executive Summary & Incident Triage", level=1)
+    h1 = doc.add_heading("1. In plain language", level=1)
     h1.runs[0].font.color.rgb = RGBColor(0x1E, 0x3A, 0x8A)
     p_triage = doc.add_paragraph(rep.get("severity_classification", {}).get("triage_summary", ""))
     p_triage.paragraph_format.space_after = Pt(12)
     
     # Section 2: Damage Assessment Metrics Table
-    h2 = doc.add_heading("2. Image-Mask Estimates (Not Ground-Truth Verified)", level=1)
+    h2 = doc.add_heading("2. What the model estimated", level=1)
     h2.runs[0].font.color.rgb = RGBColor(0x1E, 0x3A, 0x8A)
     
     dmg = rep.get("damage_assessment", {})
     dmg_data = [
-        ("Flood-class pixels", f"{dmg.get('total_flood_area_px', 0):,} pixels; not georeferenced"),
-        ("Flood-class image coverage", f"{dmg.get('flood_coverage_pct', 0.0)}%"),
-        ("Building-Flooded components", f"{dmg.get('flooded_buildings_count', 0)}; not verified object count"),
-        ("Building-Safe components", f"{dmg.get('non_flooded_buildings_count', 0)}; not verified object count"),
-        ("Road-Flooded class pixels", f"{dmg.get('flooded_road_pct', 0.0)}% of predicted Road pixels"),
-        ("Vehicle/Vessel-class components", f"{dmg.get('submerged_vehicles_count', 0)}; not verified detections"),
-        ("Terrain & Environment Impact", str(dmg.get("vegetation_and_terrain_impact", "")))
+        ("Pixels marked flood-related", f"{dmg.get('total_flood_area_px', 0):,}; image pixels, not real-world area"),
+        ("Share of image pixels marked", f"{dmg.get('flood_coverage_pct', 0.0)}%"),
+        ("Building areas flagged", f"{dmg.get('flooded_buildings_count', 0)} components; not a confirmed building count"),
+        ("Road pixels flagged", f"{dmg.get('flooded_road_pct', 0.0)}% of predicted road pixels; not a passability check"),
+        ("Vehicle-like areas flagged", f"{dmg.get('submerged_vehicles_count', 0)}; not verified detections"),
+        ("Other scene notes", str(dmg.get("vegetation_and_terrain_impact", "")))
     ]
     
     dmg_table = doc.add_table(rows=len(dmg_data)+1, cols=2)
@@ -157,9 +158,31 @@ def generate_docx_report(report_data: dict, output_path: str) -> str:
                     
     doc.add_paragraph().paragraph_format.space_after = Pt(14)
     
-    # Section 3: Prioritized Action Protocols
-    h3 = doc.add_heading("3. Prioritized Actionable Response Protocols", level=1)
+    guidance = rep.get("evacuation_guidance") or build_evacuation_guidance()
+    h3 = doc.add_heading("3. Evacuation: follow official instructions", level=1)
     h3.runs[0].font.color.rgb = RGBColor(0x1E, 0x3A, 0x8A)
+    doc.add_paragraph(guidance["notice"])
+    evacuation_table = doc.add_table(rows=1, cols=len(guidance["steps"]))
+    evacuation_table.alignment = WD_TABLE_ALIGNMENT.CENTER
+    for index, step in enumerate(guidance["steps"]):
+        cell = evacuation_table.rows[0].cells[index]
+        cell.text = f"{index + 1}. {step['title']}\n{step['details']}"
+        set_cell_background(cell, "EFF6FF")
+        for paragraph in cell.paragraphs:
+            for run in paragraph.runs:
+                run.font.size = Pt(9)
+                run.font.color.rgb = RGBColor(0x0F, 0x17, 0x2A)
+    unable_p = doc.add_paragraph()
+    unable_p.add_run("If you cannot safely leave: ").bold = True
+    unable_p.add_run(guidance["unable_to_leave"])
+    never_p = doc.add_paragraph()
+    never_run = never_p.add_run(guidance["never"])
+    never_run.bold = True
+    never_run.font.color.rgb = RGBColor(0xB9, 0x1C, 0x1C)
+
+    # Section 4: Source-based Action Protocols
+    h4 = doc.add_heading("4. Source-based response references", level=1)
+    h4.runs[0].font.color.rgb = RGBColor(0x1E, 0x3A, 0x8A)
     
     actions = rep.get("prioritized_actions", [])
     for act in actions:
@@ -185,20 +208,20 @@ def generate_docx_report(report_data: dict, output_path: str) -> str:
         r_cite.font.color.rgb = RGBColor(0x25, 0x63, 0xEB)
         p_det.paragraph_format.space_after = Pt(8)
         
-    # Section 4: Lifelines & Logistics
-    h4 = doc.add_heading("4. Critical Lifelines & Logistics", level=1)
-    h4.runs[0].font.color.rgb = RGBColor(0x1E, 0x3A, 0x8A)
+    # Section 5: Other Safety Reminders
+    h5 = doc.add_heading("5. Other safety reminders", level=1)
+    h5.runs[0].font.color.rgb = RGBColor(0x1E, 0x3A, 0x8A)
     
     life = rep.get("logistics_and_lifelines", {})
-    doc.add_paragraph(f"• Drinking Water & Sanitation: {life.get('drinking_water_sanitation', '')}", style='List Bullet')
-    doc.add_paragraph(f"• Electrical Power Grid Safety: {life.get('power_grid_safety', '')}", style='List Bullet')
-    doc.add_paragraph(f"• Emergency Traffic & Transit Routing: {life.get('traffic_and_access_routes', '')}", style='List Bullet')
+    doc.add_paragraph(f"Drinking water: {life.get('drinking_water_sanitation', '')}", style='List Bullet')
+    doc.add_paragraph(f"Electrical hazards: {life.get('power_grid_safety', '')}", style='List Bullet')
+    doc.add_paragraph(f"Roads: {life.get('traffic_and_access_routes', '')}", style='List Bullet')
     
     doc.add_paragraph().paragraph_format.space_after = Pt(14)
     
-    # Section 5: Traceable Citations
-    h5 = doc.add_heading("5. Traceable Regulatory Citations", level=1)
-    h5.runs[0].font.color.rgb = RGBColor(0x1E, 0x3A, 0x8A)
+    # Section 6: Traceable Citations
+    h6 = doc.add_heading("6. Sources shown to the report generator", level=1)
+    h6.runs[0].font.color.rgb = RGBColor(0x1E, 0x3A, 0x8A)
     
     cites = rep.get("retrieved_citations", [])
     for c in cites:
@@ -300,8 +323,8 @@ def generate_pdf_report(report_data: dict, output_path: str) -> str:
     elements = []
     
     # Title & Subtitle
-    elements.append(Paragraph("FLOODSENSE IMAGE-ASSESSMENT REPORT", style_title))
-    elements.append(Paragraph("AUTOMATED MULTIMODAL DISASTER DISPATCH & INCIDENT TRIAGE (SITREP)", style_subtitle))
+    elements.append(Paragraph("FLOODSENSE IMAGE REVIEW", style_title))
+    elements.append(Paragraph("Plain-language computer estimates - not a field report", style_subtitle))
     elements.append(HRFlowable(width="100%", thickness=1.5, color=c_navy, spaceAfter=10))
     
     # Metadata Header Table
@@ -312,7 +335,7 @@ def generate_pdf_report(report_data: dict, output_path: str) -> str:
         [
             Paragraph("<b>REPORT REFERENCE</b>", style_table_hdr),
             Paragraph("<b>TIMESTAMP (UTC)</b>", style_table_hdr),
-            Paragraph("<b>SEVERITY TIER</b>", style_table_hdr)
+            Paragraph("<b>MODEL LABEL (UNCALIBRATED)</b>", style_table_hdr)
         ],
         [
             Paragraph(str(rep.get("report_id", "FS-SITREP-2026")), style_table_cell),
@@ -333,23 +356,22 @@ def generate_pdf_report(report_data: dict, output_path: str) -> str:
     elements.append(meta_table)
     elements.append(Spacer(1, 10))
     
-    # 1. Executive Summary
-    elements.append(Paragraph("1. Executive Summary & Incident Triage", style_h1))
+    # 1. Plain-language summary
+    elements.append(Paragraph("1. In plain language", style_h1))
     triage_txt = rep.get("severity_classification", {}).get("triage_summary", "")
     elements.append(Paragraph(triage_txt, style_body))
     
-    # 2. Damage Assessment Table
-    elements.append(Paragraph("2. Image-Mask Estimates (Not Ground-Truth Verified)", style_h1))
+    # 2. Model estimate table
+    elements.append(Paragraph("2. What the model estimated", style_h1))
     dmg = rep.get("damage_assessment", {})
     dmg_rows = [
         [Paragraph("<b>QUANTITATIVE METRIC</b>", style_table_hdr), Paragraph("<b>MODEL ESTIMATE</b>", style_table_hdr)],
-        [Paragraph("Flood-class pixels", style_table_cell), Paragraph(f"{dmg.get('total_flood_area_px', 0):,} pixels; not georeferenced", style_table_cell)],
-        [Paragraph("Flood-class image coverage", style_table_cell), Paragraph(f"{dmg.get('flood_coverage_pct', 0.0)}%", style_table_cell)],
-        [Paragraph("Building-Flooded components", style_table_cell), Paragraph(f"{dmg.get('flooded_buildings_count', 0)}; not verified object count", style_table_cell)],
-        [Paragraph("Building-Safe components", style_table_cell), Paragraph(f"{dmg.get('non_flooded_buildings_count', 0)}; not verified object count", style_table_cell)],
-        [Paragraph("Road-Flooded class pixels", style_table_cell), Paragraph(f"{dmg.get('flooded_road_pct', 0.0)}% of predicted Road pixels", style_table_cell)],
-        [Paragraph("Vehicle/Vessel-class components", style_table_cell), Paragraph(f"{dmg.get('submerged_vehicles_count', 0)}; not verified detections", style_table_cell)],
-        [Paragraph("Terrain & Environment Impact", style_table_cell), Paragraph(str(dmg.get("vegetation_and_terrain_impact", "")), style_table_cell)]
+        [Paragraph("Pixels marked flood-related", style_table_cell), Paragraph(f"{dmg.get('total_flood_area_px', 0):,}; image pixels, not real-world area", style_table_cell)],
+        [Paragraph("Share of image pixels marked", style_table_cell), Paragraph(f"{dmg.get('flood_coverage_pct', 0.0)}%", style_table_cell)],
+        [Paragraph("Building areas flagged", style_table_cell), Paragraph(f"{dmg.get('flooded_buildings_count', 0)} components; not a confirmed building count", style_table_cell)],
+        [Paragraph("Road pixels flagged", style_table_cell), Paragraph(f"{dmg.get('flooded_road_pct', 0.0)}% of predicted road pixels; not a passability check", style_table_cell)],
+        [Paragraph("Vehicle-like areas flagged", style_table_cell), Paragraph(f"{dmg.get('submerged_vehicles_count', 0)}; not verified detections", style_table_cell)],
+        [Paragraph("Other scene notes", style_table_cell), Paragraph(str(dmg.get("vegetation_and_terrain_impact", "")), style_table_cell)]
     ]
     dmg_table = Table(dmg_rows, colWidths=[3.2*inch, 4.0*inch])
     dmg_table.setStyle(TableStyle([
@@ -362,8 +384,38 @@ def generate_pdf_report(report_data: dict, output_path: str) -> str:
     elements.append(dmg_table)
     elements.append(Spacer(1, 10))
     
-    # 3. Action Protocols
-    elements.append(Paragraph("3. Prioritized Actionable Response Protocols", style_h1))
+    # 3. Evacuation flow
+    guidance = rep.get("evacuation_guidance") or build_evacuation_guidance()
+    elements.append(Paragraph("3. Evacuation: follow official instructions", style_h1))
+    elements.append(Paragraph(guidance["notice"], style_body))
+    flow_cells = [
+        Paragraph(
+            f"<b>{index + 1}. {step['title']}</b><br/>{step['details']}",
+            style_table_cell,
+        )
+        for index, step in enumerate(guidance["steps"])
+    ]
+    flow_table = Table([flow_cells], colWidths=[2.5 * inch] * len(flow_cells))
+    flow_table.setStyle(TableStyle([
+        ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor("#EFF6FF")),
+        ('BOX', (0, 0), (-1, -1), 0.7, colors.HexColor("#BFDBFE")),
+        ('INNERGRID', (0, 0), (-1, -1), 0.7, colors.HexColor("#BFDBFE")),
+        ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+        ('LEFTPADDING', (0, 0), (-1, -1), 8),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 8),
+        ('TOPPADDING', (0, 0), (-1, -1), 8),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 8),
+    ]))
+    elements.append(flow_table)
+    elements.append(Spacer(1, 6))
+    elements.append(Paragraph(
+        f"<b>If you cannot safely leave:</b> {guidance['unable_to_leave']}",
+        style_body,
+    ))
+    elements.append(Paragraph(f"<b>{guidance['never']}</b>", style_body))
+
+    # 4. Source-based action protocols
+    elements.append(Paragraph("4. Source-based response references", style_h1))
     actions = rep.get("prioritized_actions", [])
     for act in actions:
         prio = act.get("priority_level", "P1-IMMEDIATE")
@@ -377,17 +429,17 @@ def generate_pdf_report(report_data: dict, output_path: str) -> str:
         
     elements.append(Spacer(1, 6))
     
-    # 4. Lifelines & Logistics
-    elements.append(Paragraph("4. Critical Lifelines & Logistics", style_h1))
+    # 5. Other safety reminders
+    elements.append(Paragraph("5. Other safety reminders", style_h1))
     life = rep.get("logistics_and_lifelines", {})
-    elements.append(Paragraph(f"• <b>Drinking Water & Sanitation:</b> {life.get('drinking_water_sanitation', '')}", style_bullet))
-    elements.append(Paragraph(f"• <b>Electrical Power Safety:</b> {life.get('power_grid_safety', '')}", style_bullet))
-    elements.append(Paragraph(f"• <b>Emergency Traffic Routing:</b> {life.get('traffic_and_access_routes', '')}", style_bullet))
+    elements.append(Paragraph(f"• <b>Drinking water:</b> {life.get('drinking_water_sanitation', '')}", style_bullet))
+    elements.append(Paragraph(f"• <b>Electrical hazards:</b> {life.get('power_grid_safety', '')}", style_bullet))
+    elements.append(Paragraph(f"• <b>Roads:</b> {life.get('traffic_and_access_routes', '')}", style_bullet))
     
     elements.append(Spacer(1, 8))
     
-    # 5. Citations
-    elements.append(Paragraph("5. Traceable Regulatory Citations", style_h1))
+    # 6. Citations
+    elements.append(Paragraph("6. Sources shown to the report generator", style_h1))
     cites = rep.get("retrieved_citations", [])
     for c in cites:
         elements.append(Paragraph(f"<code>{c}</code>", style_bullet))

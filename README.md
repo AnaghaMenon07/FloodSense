@@ -33,7 +33,7 @@ FloodSense is a human-in-the-loop workspace for reviewing aerial flood imagery. 
 |---|---|
 | **10-class segmentation** | Inspect predictions for water, grass, trees, roads, buildings, vehicles, pools, and background. Grass remains a separate class from water. |
 | **Image Q&A** | Ask questions about visible evidence in an uploaded or sample image. |
-| **Assessment reports** | Review class counts and damage summaries alongside retrieved reference passages and citations. |
+| **Plain-language reports** | Review simple image estimates, a visual evacuation-safety flow, and retrieved references. The guide is general safety information—not an evacuation order or route map. |
 | **Relative depth view** | Explore relative scene-depth output; it is not flood-water depth or a calibrated measurement. |
 | **3D viewer** | Explore illustrative visualizations. The simulator’s terrain and water values are synthetic, not derived from real elevation or flood measurements. |
 
@@ -146,6 +146,7 @@ Captions describe visible scene content; they are not geolocation or incident cl
 - The 3D simulator uses synthetic terrain and water parameters.
 - Dataset image IDs do not identify exact locations.
 - Knowledge-base files are repository-provided reference texts. Their issuing bodies, dates, and operational thresholds have not all been independently verified. Confirm sources before relying on generated guidance for an incident.
+- The evacuation guide is general and not location-aware. It cannot issue an evacuation order or identify safe roads; follow current local emergency-service instructions.
 - Do not treat model outputs, severity labels, similarity scores, or generated reports as operational truth. Have qualified responders verify them.
 
 ## API at a glance

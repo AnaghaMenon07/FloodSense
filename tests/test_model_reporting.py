@@ -1,9 +1,10 @@
 import io
+import json
 import os
 import tempfile
 import unittest
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 import numpy as np
 from PIL import Image
@@ -317,8 +318,125 @@ class ModelReportingTests(unittest.TestCase):
             user_question="How many flood-class pixels are predicted?",
         )
 
-        self.assertIn("4 flood-class pixels", report["follow_up_answer"])
+        self.assertIn("4 flood-related pixels", report["follow_up_answer"])
         self.assertIn("## Follow-up question", report["markdown_rendered"])
+
+    def test_offline_report_uses_plain_language_and_safe_evacuation_steps(self):
+        metrics = server.extract_metrics_from_class_mask(
+            np.array([[1, 3, 5, 8, 0]], dtype=np.uint8)
+        )
+
+        report = FloodLLMEngine(provider="offline").generate_grounded_report(metrics, [])
+        incident = report["incident_report"]
+        markdown = report["markdown_rendered"]
+
+        self.assertIn("In plain language", markdown)
+        self.assertIn("What the model estimated", markdown)
+        self.assertIn("If you may need to evacuate", markdown)
+        self.assertIn("does not show which roads are open or safe", markdown)
+        self.assertIn("Never walk, swim, or drive through floodwater.", markdown)
+        self.assertEqual(len(incident["evacuation_guidance"]["steps"]), 3)
+        self.assertIn("This image cannot confirm whether a road is open or safe.", incident["logistics_and_lifelines"]["traffic_and_access_routes"])
+        self.assertNotIn("Road routes remain largely clear", markdown)
+
+    def test_evacuation_follow_up_does_not_infer_a_route_or_order(self):
+        metrics = server.extract_metrics_from_class_mask(
+            np.array([[1, 3, 5, 8, 0]], dtype=np.uint8)
+        )
+
+        answer = FloodLLMEngine._generate_grounded_answer(
+            "Should I evacuate and which route should I use?",
+            metrics,
+            [],
+        )
+
+        self.assertIn("not an evacuation order", answer)
+        self.assertIn("designated by local authorities", answer)
+        self.assertIn("Never walk, swim, or drive through floodwater.", answer)
+        self.assertNotIn("high-ground relief centers", answer)
+        self.assertNotIn("safe road segments", answer)
+
+    def test_route_follow_up_does_not_claim_roads_are_passable(self):
+        metrics = server.extract_metrics_from_class_mask(
+            np.array([[1, 3, 5, 8, 0]], dtype=np.uint8)
+        )
+
+        answer = FloodLLMEngine._generate_grounded_answer(
+            "Which roads are passable?",
+            metrics,
+            [],
+        )
+
+        self.assertIn("not a live road-status check", answer)
+        self.assertIn("never enter floodwater", answer)
+        self.assertNotIn("appearing dry and passable", answer)
+
+    def test_groq_evacuation_answer_is_replaced_with_safe_guidance(self):
+        metrics = server.extract_metrics_from_class_mask(
+            np.array([[1, 3, 5, 8, 0]], dtype=np.uint8)
+        )
+        generated = {
+            "incident_report": {
+                "severity_classification": {},
+                "damage_assessment": {},
+                "prioritized_actions": [],
+                "retrieved_citations": [],
+            },
+            "follow_up_answer": "Evacuate now using the road on the east side.",
+        }
+        response = MagicMock()
+        response.__enter__.return_value.read.return_value = json.dumps({
+            "choices": [{
+                "message": {"content": json.dumps(generated)},
+            }],
+        }).encode("utf-8")
+
+        with patch(
+            "report_generation.llm_engine.urllib.request.urlopen",
+            return_value=response,
+        ):
+            report = FloodLLMEngine(api_key="test-key").generate_grounded_report(
+                metrics,
+                [],
+                user_question="Should I evacuate and which route should I use?",
+            )
+
+        answer = report["follow_up_answer"]
+        self.assertIn("not an evacuation order", answer)
+        self.assertIn("designated by local authorities", answer)
+        self.assertNotIn("road on the east side", answer)
+
+    def test_pdf_and_docx_exports_include_evacuation_guidance(self):
+        from docx import Document
+        from report_generation.export_utils import generate_docx_report, generate_pdf_report
+
+        metrics = server.extract_metrics_from_class_mask(
+            np.array([[1, 3, 5, 8, 0]], dtype=np.uint8)
+        )
+        report = FloodLLMEngine(provider="offline").generate_grounded_report(metrics, [])
+
+        with tempfile.TemporaryDirectory() as output_dir:
+            docx_path = os.path.join(output_dir, "report.docx")
+            pdf_path = os.path.join(output_dir, "report.pdf")
+            generate_docx_report(report, docx_path)
+            generate_pdf_report(report, pdf_path)
+
+            exported_docx = Document(docx_path)
+            docx_text = " ".join(
+                [paragraph.text for paragraph in exported_docx.paragraphs]
+                + [
+                    cell.text
+                    for table in exported_docx.tables
+                    for row in table.rows
+                    for cell in row.cells
+                ]
+            )
+            with open(pdf_path, "rb") as pdf_file:
+                pdf_signature = pdf_file.read(5)
+
+        self.assertIn("Evacuation: follow official instructions", docx_text)
+        self.assertIn("Do not enter floodwater", docx_text)
+        self.assertEqual(pdf_signature, b"%PDF-")
 
 
 if __name__ == "__main__":
