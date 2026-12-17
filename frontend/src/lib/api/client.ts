@@ -240,6 +240,8 @@ interface MessageRow {
 
 const GUEST_MODE_KEY = 'floodsense_guest_mode';
 const API_TIMEOUT_MS = 45000;
+const SEGMENTATION_TIMEOUT_MS = 120000;
+const ANALYSIS_TIMEOUT_MS = 180000;
 const guestThreads = new Map<string, ChatThread>();
 const guestMessages = new Map<string, ChatMessage[]>();
 
@@ -361,9 +363,13 @@ export class ApiService {
     return Boolean(path && /^[0-9a-f-]{36}\/[0-9a-f-]{36}\//i.test(path));
   }
 
-  private async postMultipart<T>(endpoint: string, formData: FormData): Promise<T> {
+  private async postMultipart<T>(
+    endpoint: string,
+    formData: FormData,
+    timeoutMs = API_TIMEOUT_MS
+  ): Promise<T> {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), API_TIMEOUT_MS);
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const response = await fetch(`${this.baseUrl}${endpoint}`, {
         method: 'POST',
@@ -381,7 +387,7 @@ export class ApiService {
       return payload as T;
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') {
-        throw new Error('Backend request timed out after 45 seconds.');
+        throw new Error(`Backend request timed out after ${timeoutMs / 1000} seconds.`);
       }
       throw error;
     } finally {
@@ -486,7 +492,11 @@ export class ApiService {
     if (params.sample_id) formData.append('sample_id', params.sample_id);
     if (params.model) formData.append('model', params.model);
 
-    const result = await this.postMultipart<SegmentResponse>('/api/segment', formData);
+    const result = await this.postMultipart<SegmentResponse>(
+      '/api/segment',
+      formData,
+      SEGMENTATION_TIMEOUT_MS
+    );
     result.overlay_url = this.resolveBackendUrl(result.overlay_url);
     result.class_mask_url = this.resolveBackendUrl(result.class_mask_url);
     result.binary_mask_url = this.resolveBackendUrl(result.binary_mask_url);
@@ -504,7 +514,11 @@ export class ApiService {
     if (params.image) formData.append('image', params.image);
     if (params.sample_id) formData.append('sample_id', params.sample_id);
 
-    const result = await this.postMultipart<DepthResponse>('/api/depth', formData);
+    const result = await this.postMultipart<DepthResponse>(
+      '/api/depth',
+      formData,
+      SEGMENTATION_TIMEOUT_MS
+    );
     result.depth_map_url = this.resolveBackendUrl(result.depth_map_url);
     return result;
   }
@@ -525,7 +539,11 @@ export class ApiService {
     }
     if (params.question) formData.append('question', params.question);
 
-    const result = await this.postMultipart<AnalyzeResponse>('/api/analyze', formData);
+    const result = await this.postMultipart<AnalyzeResponse>(
+      '/api/analyze',
+      formData,
+      ANALYSIS_TIMEOUT_MS
+    );
     result.overlay_url = this.resolveBackendUrl(result.overlay_url);
     if (result.depth_url) {
       result.depth_url = this.resolveBackendUrl(result.depth_url);

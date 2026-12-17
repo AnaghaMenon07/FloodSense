@@ -15,13 +15,14 @@ content:
 | `10815` | Homes, roads, and dense trees |
 | `6423` | Road junction and residential blocks |
 
-These IDs are dataset identifiers, not locations. The sample metadata available
-to this app does not verify city, region, coordinates, flood cause, or incident
-severity, so the UI does not assign those details to the images. The benchmark
-uses pixel-level semantic labels for background, flooded/non-flooded buildings,
-flooded/non-flooded roads, water, trees, vehicles, pools, and grass. Captions
-describe visible content and should not be read as geolocation or incident
-claims.
+The FloodNet paper describes flights after Hurricane Harvey in Fort Bend County,
+Texas, and other directly affected areas. This is dataset-level provenance,
+not per-image geolocation: these sample IDs do not identify an exact city,
+neighborhood, or coordinate. The benchmark uses pixel-level semantic labels
+for background, flooded/non-flooded buildings, flooded/non-flooded roads, water,
+trees, vehicles, pools, and grass. Captions describe visible content and should
+not be read as geolocation or incident claims. See the
+[FloodNet paper](https://arxiv.org/abs/2012.02951).
 
 ## Fine-tune the segmentation model
 
@@ -159,10 +160,8 @@ The Flask backend exposes independent model endpoints for an existing client UI:
 - `POST /api/segment` — multipart form with `image=<file>` or `sample_id=<id>`;
   optional `model=segformer|classical|sam`. Returns model/timing/metrics and
   URLs for the class-ID PNG, binary flood PNG, and colored overlay. Class-ID
-  pixels are values `0`-`9`; binary flood pixels are `0` or `255`. In inference,
-  every class-9 Grass pixel is reclassified to class-5 Water before masks and
-  flood metrics are generated. This intentionally treats vegetation as water
-  and can overstate inundation; the API response identifies this remapping.
+  pixels are values `0`-`9`; binary flood pixels are `0` or `255`. Grass (class
+  9) remains separate from Water (class 5) in overlays and flood metrics.
 - `POST /api/depth` — multipart form with `image=<file>` or `sample_id=<id>`.
   Returns a relative-depth visualization URL and inference timing. This is not
   metric distance or flood-water depth.

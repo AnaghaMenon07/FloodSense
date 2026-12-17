@@ -2,6 +2,7 @@ import tempfile
 import unittest
 from importlib import import_module
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import torch
@@ -21,12 +22,75 @@ from models_benchmark.utils.metrics import (
 DiceFocalLoss = import_module(
     "models_benchmark.06_segformer_finetune"
 ).DiceFocalLoss
+FloodNetDataset = import_module(
+    "models_benchmark.06_segformer_finetune"
+).FloodNetDataset
+SegFormerTrainer = import_module(
+    "models_benchmark.06_segformer_finetune"
+).SegFormerTrainer
 FloodSegDiceFocalLoss = import_module(
     "models_benchmark.07_floodseg_finetune"
 ).DiceFocalLoss
 
 
 class FloodNetMaskHandlingTests(unittest.TestCase):
+    def test_finetuning_dataset_loads_masks_before_counting_unknown_pixels(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            image_dir = root / "images"
+            mask_dir = root / "masks"
+            image_dir.mkdir()
+            mask_dir.mkdir()
+            rng = np.random.default_rng(42)
+            Image.fromarray(
+                rng.integers(0, 256, (128, 128, 3), dtype=np.uint8)
+            ).save(image_dir / "sample.jpg")
+            mask = np.zeros((128, 128, 3), dtype=np.uint8)
+            mask[rng.random((128, 128)) < 0.25] = (255, 0, 0)
+            mask[:16, :16] = (1, 2, 3)
+            Image.fromarray(mask).save(mask_dir / "sample_lab.png")
+
+            dataset = FloodNetDataset(
+                processor=object(),
+                img_size=8,
+                sources=[(image_dir, mask_dir)],
+            )
+
+        self.assertEqual(len(dataset), 1)
+        self.assertEqual(dataset.unmapped_pixel_count, 1)
+        self.assertIn(dataset.valid_pairs[0], dataset.cache)
+
+    def test_cpu_training_batch_uses_standard_optimizer_step(self):
+        class TinyModel(torch.nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.projection = torch.nn.Conv2d(3, 10, kernel_size=1)
+
+            def forward(self, pixel_values):
+                return self.projection(pixel_values)
+
+        trainer = object.__new__(SegFormerTrainer)
+        trainer.model = TinyModel()
+        trainer.device = torch.device("cpu")
+        trainer.args = SimpleNamespace(
+            grad_accum_steps=1,
+            max_train_batches=1,
+            model_type="segformer",
+        )
+        trainer.optimizer = torch.optim.SGD(trainer.model.parameters(), lr=0.1)
+        trainer.criterion = torch.nn.CrossEntropyLoss(ignore_index=IGNORE_INDEX)
+        trainer.train_loader = [
+            (
+                torch.rand((1, 3, 8, 8)),
+                torch.randint(0, 10, (1, 8, 8)),
+                "sample.jpg",
+            )
+        ]
+
+        loss = trainer._train_one_epoch(1)
+
+        self.assertTrue(np.isfinite(loss))
+
     def test_unknown_palette_colors_are_ignored_not_background(self):
         mask_rgb = np.array(
             [

@@ -134,7 +134,8 @@ class FloodNetDataset(Dataset):
         self.processor = processor
         self.img_size = img_size
         self.augment = augment
-        self.valid_pairs = list(valid_pairs or [])
+        candidate_pairs = list(valid_pairs or [])
+        self.valid_pairs = []
         self.cache = cache if cache is not None else {}
         self.skipped_pairs = []
         self.unmapped_pixel_count = 0
@@ -158,7 +159,19 @@ class FloodNetDataset(Dataset):
                     and img_path.stat().st_size > 5000
                     and mask_path.stat().st_size > 500
                 ):
-                    self.valid_pairs.append((img_path, mask_path))
+                    candidate_pairs.append((img_path, mask_path))
+
+        for img_path, mask_path in candidate_pairs:
+            cache_key = (img_path, mask_path)
+            if cache_key not in self.cache:
+                try:
+                    self.cache[cache_key] = self._load_pair(img_path, mask_path)
+                except (OSError, ValueError) as exc:
+                    self.skipped_pairs.append(
+                        {"image": str(img_path), "reason": str(exc)}
+                    )
+                    continue
+            self.valid_pairs.append((img_path, mask_path))
 
         self.unmapped_pixel_count = sum(
             int(np.count_nonzero(self.cache[(img_path, mask_path)][1] == IGNORE_INDEX))
@@ -199,11 +212,6 @@ class FloodNetDataset(Dataset):
     def __getitem__(self, idx):
         img_path, mask_path = self.valid_pairs[idx]
         cache_key = (img_path, mask_path)
-        if cache_key not in self.cache:
-            try:
-                self.cache[cache_key] = self._load_pair(img_path, mask_path)
-            except Exception:
-                return self.__getitem__((idx + 1) % len(self.valid_pairs))
         image_array, class_mask = self.cache[cache_key]
         img = Image.fromarray(image_array)
         mask_img = Image.fromarray(class_mask)
@@ -813,8 +821,7 @@ class SegFormerTrainer:
 
             if (i + 1) % accum_steps == 0 or (i + 1) == epoch_batches:
                 torch.nn.utils.clip_grad_norm_(self.model.parameters(), 1.0)
-                scaler.step(self.optimizer)
-                scaler.update()
+                self.optimizer.step()
                 self.optimizer.zero_grad()
 
             total_loss += loss.item()
@@ -1001,6 +1008,9 @@ class SegFormerTrainer:
             "validation_metric_scope": (
                 "Official validation split used for model selection; not an "
                 "independent test result."
+                if self.split_strategy == "official_train_official_validation"
+                else "Seeded custom holdout split used for model selection; not "
+                "an independent test result."
             ),
             "test_metrics_available": False,
             "final_val_metrics": {

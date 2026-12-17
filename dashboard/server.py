@@ -350,18 +350,6 @@ def handle_400_error(e):
     }), 400
 
 # ── Color Overlay Generator ────────────────────────────────────────────────
-GRASS_AS_WATER_NOTE = (
-    "All class-9 Grass pixels are reclassified as class-5 Water before "
-    "overlays and flood metrics; water extent may include vegetation."
-)
-
-
-def reclassify_grass_as_water(class_mask: np.ndarray) -> np.ndarray:
-    remapped_mask = np.array(class_mask, copy=True)
-    remapped_mask[remapped_mask == 9] = 5
-    return remapped_mask
-
-
 def generate_color_overlay(img_rgb: np.ndarray, class_mask: np.ndarray, target_size=None) -> np.ndarray:
     h, w = class_mask.shape
     color_layer = np.zeros((h, w, 3), dtype=np.uint8)
@@ -816,7 +804,6 @@ def api_segment():
             "error": "Segmentation model returned an invalid 10-class mask.",
         }), 500
 
-    class_mask = reclassify_grass_as_water(class_mask)
     binary_mask = np.isin(class_mask, [1, 3, 5, 8]).astype(np.uint8)
     overlay_rgb = generate_color_overlay(
         image_rgb,
@@ -845,8 +832,6 @@ def api_segment():
     inference_ms = round((time.perf_counter() - started_at) * 1000, 1)
 
     damage_metrics = extract_metrics_from_class_mask(class_mask)
-    damage_metrics["class_reclassification"] = GRASS_AS_WATER_NOTE
-    damage_metrics["metric_basis"] += f" {GRASS_AS_WATER_NOTE}"
 
     return jsonify({
         "status": "success",
@@ -871,7 +856,6 @@ def api_segment():
             str(class_id): label
             for class_id, (label, _) in COLOR_PALETTE.items()
         },
-        "class_reclassification": GRASS_AS_WATER_NOTE,
         "timings": {"inference_ms": inference_ms},
         "damage_metrics": damage_metrics,
         "class_mask_url": class_mask_url,
@@ -1036,8 +1020,6 @@ def api_analyze():
             model_name = "classical"
             
         inference_ms = round((time.time() - inference_t0) * 1000, 1)
-        class_mask = reclassify_grass_as_water(class_mask)
-
         depth_t0 = time.time()
         depth_status = "not_applicable" if is_mask_upload else "error"
         depth_error = None
@@ -1064,8 +1046,6 @@ def api_analyze():
 
         # ── Step 3: Extract Damage Metrics ──
         damage_metrics = extract_metrics_from_class_mask(class_mask)
-        damage_metrics["class_reclassification"] = GRASS_AS_WATER_NOTE
-        damage_metrics["metric_basis"] += f" {GRASS_AS_WATER_NOTE}"
         damage_metrics["model_used"] = model_name
         damage_metrics["recommended_model"] = rec_model
         damage_metrics["is_recommended"] = is_recommended
@@ -1142,7 +1122,6 @@ def api_analyze():
 
         response_payload = {
             "status": "success",
-            "class_reclassification": GRASS_AS_WATER_NOTE,
             "requested_model": requested_model or "auto",
             "timings": {
                 "cv_inference_ms": inference_ms,

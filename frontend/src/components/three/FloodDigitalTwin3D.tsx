@@ -181,7 +181,7 @@ function generateTopographicContours(sectorId?: string): {
 
 export const FloodDigitalTwin3D: React.FC<FloodDigitalTwin3DProps> = ({
   initialWaterLevel = 1.8,
-  sectorName = 'FloodNet Survey Sector 10169',
+  sectorName = 'Illustrative Flood Scenario',
   sectorId = '10169',
   detectedStructures,
   damageMetrics,
@@ -1120,7 +1120,7 @@ export const FloodDigitalTwin3D: React.FC<FloodDigitalTwin3DProps> = ({
           }`}
         >
           <span className="w-2.5 h-2.5 rounded-xs bg-cyan-600 shrink-0" />
-          <span>Calibrated Hydro Water Plane</span>
+          <span>Simulated Water Plane</span>
         </button>
       </div>
 

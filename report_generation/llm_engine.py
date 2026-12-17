@@ -450,8 +450,8 @@ class FloodLLMEngine:
         if is_vegetation:
             veg_text = (
                 f"Tree canopy covers {tree_pct}% of the analyzed image area. "
-                f"Low-lying terrain and grass areas inundated by floodwaters are aggregated into the "
-                f"{flood_pct}% active water extent to ensure precise flood delineation."
+                "Grass and other low vegetation are classified separately from water; "
+                "their presence alone is not counted as inundation."
             )
             sections.append(("Vegetation & Environment", veg_text))
 

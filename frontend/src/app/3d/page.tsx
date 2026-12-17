@@ -111,7 +111,7 @@ export default function Standalone3DDigitalTwinPage() {
       basinType: FLOODNET_SAMPLES['10169'].scene,
       structuresCount: 12,
       criticalThreshold: 1.2,
-      description: 'Calibrated photogrammetric DSM with 0.5m contouring and critical road submersion at +1.2m.',
+      description: 'Illustrative terrain and water levels; not derived from this image or a georeferenced elevation model.',
     },
     '10815': {
       ...FLOODNET_SAMPLES['10815'],
@@ -120,7 +120,7 @@ export default function Standalone3DDigitalTwinPage() {
       basinType: FLOODNET_SAMPLES['10815'].scene,
       structuresCount: 15,
       criticalThreshold: 1.2,
-      description: 'High-density residential floodplain; drainage canals overtop into residential streets.',
+      description: 'Illustrative terrain and water levels; not derived from this image or a georeferenced elevation model.',
     },
     '6423': {
       ...FLOODNET_SAMPLES['6423'],
@@ -129,7 +129,7 @@ export default function Standalone3DDigitalTwinPage() {
       basinType: FLOODNET_SAMPLES['6423'].scene,
       structuresCount: 8,
       criticalThreshold: 1.2,
-      description: 'Perimeter retention basin swale with agricultural buffer.',
+      description: 'Illustrative terrain and water levels; not derived from this image or a georeferenced elevation model.',
     },
   };
 
@@ -236,7 +236,7 @@ export default function Standalone3DDigitalTwinPage() {
     { id: 6, name: 'Tree', color: '#059669', desc: 'Riparian buffer vegetation canopy', count: 'Class 6' },
     { id: 7, name: 'Vehicle', color: '#7C3AED', desc: 'Mobile assets and transit vehicles', count: 'Class 7' },
     { id: 8, name: 'Pool', color: '#06B6D4', desc: 'Engineered stormwater retention basin', count: 'Class 8' },
-    { id: 9, name: 'Grass -> Water', color: '#0284C7', desc: 'Grass pixels are merged into the Water class in inference', count: 'Class 9' },
+    { id: 9, name: 'Grass', color: '#4ADE80', desc: 'Grass and low vegetation', count: 'Class 9' },
   ];
 
   // SVG Hypsometric Curve Geometry Calculations
@@ -468,6 +468,14 @@ export default function Standalone3DDigitalTwinPage() {
         {activeView === '3d' ? (
           /* 3D WebGL Digital Twin & Engineering Hydrology Readout */
           <div className="w-full space-y-6">
+            <div
+              role="note"
+              className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-xs leading-relaxed text-amber-950"
+            >
+              <strong>Illustrative simulation only.</strong> Terrain, structures, water levels, area,
+              volume, and severity are synthetic demo values—not predictions from this image,
+              FloodNet labels, local elevation data, or a verified Texas location.
+            </div>
             {/* Viewport Presets Toolbar */}
             <div className="flex flex-wrap items-center justify-between p-3 bg-white border border-slate-200 rounded-xl shadow-2xs gap-3 font-mono text-xs">
               <div className="flex items-center space-x-2">
@@ -559,7 +567,7 @@ export default function Standalone3DDigitalTwinPage() {
                     </h2>
                   </div>
                   <p className="text-xs text-slate-500">
-                    Real-time stage-storage integration across 10,000 m² (1.00 ha) photogrammetric DSM.
+                    Synthetic stage-storage demo; no measured elevation or incident data is used.
                   </p>
                 </div>
 
@@ -933,7 +941,7 @@ export default function Standalone3DDigitalTwinPage() {
 
             <div className="flex items-center justify-between text-[11px] font-mono text-slate-500 pt-1">
               <span>Drag divider horizontally or use circular inspection loupe to reveal raw UAV capture vs. segmentation.</span>
-              <span className="font-semibold text-cyan-800">10-Class Calibrated Model Overlay</span>
+              <span className="font-semibold text-cyan-800">FloodNet 10-class mask</span>
             </div>
           </div>
         ) : derivedAssets ? (
@@ -1060,10 +1068,10 @@ export default function Standalone3DDigitalTwinPage() {
               <div className="flex items-center justify-between pb-3 border-b border-slate-200">
                 <div className="flex items-center space-x-2 font-mono text-xs font-bold text-slate-900">
                   <Layers className="w-4 h-4 text-cyan-600" />
-                  <span>10-CLASS SPATIAL PHOTOGRAMMETRIC SPECIFICATION</span>
+                  <span>10-CLASS FLOODNET SEMANTIC CLASS KEY</span>
                 </div>
                 <span className="text-[11px] font-mono text-slate-500">
-                  FloodNet Survey Schema &bull; Elevation Calibrated
+                  Semantic labels only &bull; no elevation data
                 </span>
               </div>
 

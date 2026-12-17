@@ -25,7 +25,7 @@ export const FLOODNET_SAMPLES = {
 export type FloodNetSampleId = keyof typeof FLOODNET_SAMPLES;
 
 export const FLOODNET_DATASET_DESCRIPTION =
-  'FloodNet is a research dataset of high-resolution aerial imagery for post-flood scene understanding, with pixel-level semantic annotations. These sample IDs identify dataset images; geographic locations are not provided here. Scene captions describe visible content and are not geolocation claims.';
+  'FloodNet is a research dataset of high-resolution aerial imagery captured after Hurricane Harvey, including flights in Fort Bend County, Texas, and other directly affected areas. This is dataset-level provenance only: the sample IDs do not identify exact locations or coordinates. Scene captions describe visible content and are not geolocation claims.';
 
 export const FLOODNET_CLASS_NAMES = [
   'Background',

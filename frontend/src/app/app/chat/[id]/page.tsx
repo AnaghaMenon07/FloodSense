@@ -47,6 +47,7 @@ const FLOODNET_CLASSES = [
   { name: 'tree', color: '#16a34a' },
   { name: 'vehicle', color: '#ff00f5' },
   { name: 'pool', color: '#ffeb00' },
+  { name: 'grass', color: '#4ADE80' },
 ];
 
 function mapDamageStats(metrics: DamageMetrics): DamageStats {
@@ -65,13 +66,6 @@ function mapDamageStats(metrics: DamageMetrics): DamageStats {
       ? 'MODERATE'
       : 'LOW';
 
-  // Grass pixels are added directly into Water pixels only (do not mention Grass > Water)
-  const rawWaterCount = metrics.class_pixel_counts?.['water'] ??
-    Math.round(((Number(distribution['water']) || 0) / 100) * 512 * 512);
-  const rawGrassCount = metrics.class_pixel_counts?.['grass'] ??
-    Math.round(((Number(distribution['grass']) || 0) / 100) * 512 * 512);
-  const totalWaterWithGrass = rawWaterCount + rawGrassCount;
-
   return {
     severity_score: severityScore,
     severity_level: severityLevel,
@@ -85,13 +79,8 @@ function mapDamageStats(metrics: DamageMetrics): DamageStats {
     safe_roads_km: null,
     flood_depth_estimated_m: null,
     classes: FLOODNET_CLASSES.map((floodClass, id) => {
-      let pixelCount: number;
-      if (floodClass.name === 'water') {
-        pixelCount = totalWaterWithGrass;
-      } else {
-        pixelCount = metrics.class_pixel_counts?.[floodClass.name] ??
-          Math.round(((Number(distribution[floodClass.name]) || 0) / 100) * 512 * 512);
-      }
+      const pixelCount = metrics.class_pixel_counts?.[floodClass.name] ??
+        Math.round(((Number(distribution[floodClass.name]) || 0) / 100) * 512 * 512);
       return {
         id,
         name: floodClass.name

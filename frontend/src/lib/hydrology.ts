@@ -1,6 +1,6 @@
 /**
- * Hydrological Engineering Digital Surface Model (DSM) & Hypsometric Curve Library
- * Conforms to USGS / FEMA / HEC-RAS 2D terrain elevation, stage-storage, and area-capacity conventions.
+ * Synthetic terrain and stage-storage calculations for the illustrative 3D demo.
+ * These values are not derived from imagery, elevation data, or a real incident.
  */
 
 export interface HypsometricPoint {

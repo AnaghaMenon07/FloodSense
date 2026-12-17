@@ -13,21 +13,7 @@ from report_generation.llm_engine import FloodLLMEngine
 
 
 class ModelReportingTests(unittest.TestCase):
-    def test_grass_is_reclassified_as_water_without_mutating_model_mask(self):
-        class_mask = np.array([[5, 9]], dtype=np.uint8)
-        remapped_mask = server.reclassify_grass_as_water(class_mask)
-
-        overlay = server.generate_color_overlay(
-            np.zeros((1, 2, 3), dtype=np.uint8),
-            remapped_mask,
-        )
-
-        self.assertEqual(tuple(overlay[0, 0]), (2, 132, 199))
-        self.assertEqual(tuple(overlay[0, 1]), (2, 132, 199))
-        self.assertEqual(remapped_mask.tolist(), [[5, 5]])
-        self.assertEqual(class_mask.tolist(), [[5, 9]])
-
-    def test_segment_endpoint_reclassifies_grass_in_masks_metrics_and_overlay(self):
+    def test_segment_endpoint_keeps_grass_separate_from_water(self):
         class_mask = np.full((512, 512), 9, dtype=np.uint8)
         class_mask[:, :256] = 5
         segmenter = Mock()
@@ -40,7 +26,11 @@ class ModelReportingTests(unittest.TestCase):
             return f"/api/overlay/{prefix}.png"
 
         with (
-            patch.object(server, "_load_inference_image", return_value=Image.new("RGB", (8, 8))),
+            patch.object(
+                server,
+                "_load_inference_image",
+                return_value=Image.new("RGB", (512, 512)),
+            ),
             patch.object(server, "get_segformer", return_value=segmenter),
             patch.object(server, "can_use_finetuned_segformer", return_value=True),
             patch.object(server, "_save_inference_png", side_effect=save_artifact),
@@ -49,13 +39,16 @@ class ModelReportingTests(unittest.TestCase):
 
         result = response.get_json()
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(result["damage_metrics"]["class_pixel_counts"]["water"], 512 * 512)
-        self.assertEqual(result["damage_metrics"]["class_pixel_counts"]["grass"], 0)
-        self.assertEqual(result["damage_metrics"]["damage_summary"]["total_flood_area_px"], 512 * 512)
-        self.assertEqual(result["class_reclassification"], server.GRASS_AS_WATER_NOTE)
-        self.assertTrue(np.all(saved_artifacts["classes"] == 5))
-        self.assertTrue(np.all(saved_artifacts["flood"] == 255))
-        self.assertTrue(np.all(saved_artifacts["overlay"] == (2, 132, 199)))
+        self.assertEqual(result["damage_metrics"]["class_pixel_counts"]["water"], 512 * 256)
+        self.assertEqual(result["damage_metrics"]["class_pixel_counts"]["grass"], 512 * 256)
+        self.assertEqual(result["damage_metrics"]["damage_summary"]["total_flood_area_px"], 512 * 256)
+        self.assertNotIn("class_reclassification", result)
+        self.assertTrue(np.all(saved_artifacts["classes"][:, :256] == 5))
+        self.assertTrue(np.all(saved_artifacts["classes"][:, 256:] == 9))
+        self.assertTrue(np.all(saved_artifacts["flood"][:, :256] == 255))
+        self.assertTrue(np.all(saved_artifacts["flood"][:, 256:] == 0))
+        self.assertTrue(np.all(saved_artifacts["overlay"][:, :256] == (2, 132, 199)))
+        self.assertTrue(np.all(saved_artifacts["overlay"][:, 256:] == (74, 222, 128)))
         self.assertTrue(np.all(class_mask[:, 256:] == 9))
 
     def test_flood_class_pixel_counts_and_coverage_match_predicted_mask(self):
@@ -104,7 +97,7 @@ class ModelReportingTests(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertIn("question must contain", response.get_json()["error"])
 
-    def test_analysis_reclassifies_grass_before_metrics_and_reporting(self):
+    def test_analysis_keeps_grass_separate_in_metrics_and_reporting(self):
         image_buffer = io.BytesIO()
         Image.new("RGB", (8, 8), color="blue").save(image_buffer, format="PNG")
         image_buffer.seek(0)
@@ -146,16 +139,10 @@ class ModelReportingTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         report_engine.generate_grounded_report.assert_called_once()
         analysis_metrics = report_engine.generate_grounded_report.call_args.args[0]
-        self.assertEqual(analysis_metrics["class_pixel_counts"]["water"], 256 * 512)
-        self.assertEqual(analysis_metrics["class_pixel_counts"]["grass"], 0)
-        self.assertEqual(
-            analysis_metrics["class_reclassification"],
-            server.GRASS_AS_WATER_NOTE,
-        )
-        self.assertEqual(
-            response.get_json()["class_reclassification"],
-            server.GRASS_AS_WATER_NOTE,
-        )
+        self.assertEqual(analysis_metrics["class_pixel_counts"]["water"], 0)
+        self.assertEqual(analysis_metrics["class_pixel_counts"]["grass"], 256 * 512)
+        self.assertNotIn("class_reclassification", analysis_metrics)
+        self.assertNotIn("class_reclassification", response.get_json())
         self.assertEqual(
             report_engine.generate_grounded_report.call_args.kwargs["user_question"],
             "How many flood pixels are predicted?",
